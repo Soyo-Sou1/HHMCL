@@ -1,0 +1,9 @@
+{
+  "name": "runtime_jdk21",
+  "version": "1.0.0",
+  "description": "Signed OpenJDK 21 ARM64 native runtime HSP for HMCL-Harmony",
+  "main": "Index.ets",
+  "author": "HMCL-Harmony",
+  "license": "GPL-3.0",
+  "dependencies": {}
+}

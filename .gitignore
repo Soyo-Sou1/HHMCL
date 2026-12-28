@@ -1,0 +1,44 @@
+# HarmonyOS / DevEco Studio
+.hvigor/
+.idea/
+.preview/
+build/
+entry/build/
+hmcl_core/build/
+native_runtime/build/
+native_runtime/.cxx/
+oh_modules/
+entry/oh_modules/
+hmcl_core/oh_modules/
+native_runtime/oh_modules/
+local.properties
+*.hap
+*.har
+*.hsp
+*.app
+*.p12
+*.p7b
+*.cer
+*.csr
+*.jks
+*.keystore
+
+# Local signing material and generated JDK runtime artifacts (never commit)
+.sign/
+runtime_jdk*/build/
+runtime_jdk*/.cxx/
+
+# Synced OpenJDK native libraries (fetched by tools/sync_jdk_hsp_libs.mjs)
+runtime_jdk*/oh_modules/
+runtime_jdk*/libs/arm64-v8a/*.so
+tools/.cache/
+entry/libs/arm64-v8a/*.so
+
+# Phase 2.2D: vendored MobileGlues source (fetched at build setup, not committed)
+native_runtime/src/main/cpp/third_party/MobileGlues/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
+node_modules/

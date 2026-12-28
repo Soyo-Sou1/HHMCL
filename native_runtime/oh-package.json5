@@ -1,0 +1,11 @@
+{
+  "name": "native_runtime",
+  "version": "1.0.0",
+  "description": "C++ NAPI bridge contract for HMCL-Harmony (Phase 1 probe & Phase 2 OpenJDK/LWJGL runtime)",
+  "main": "Index.ets",
+  "author": "HMCL-Harmony",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "libhmcl_runtime.so": "file:./src/main/cpp/types/libhmcl_runtime"
+  }
+}

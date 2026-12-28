@@ -1,0 +1,13 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "HMCL-Harmony Entry HAP (ArkUI V2 Launcher Shell)",
+  "main": "",
+  "author": "HMCL-Harmony",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "hmcl_core": "file:../hmcl_core",
+    "native_runtime": "file:../native_runtime",
+    "runtime_jdk25": "file:../runtime_jdk25"
+  }
+}

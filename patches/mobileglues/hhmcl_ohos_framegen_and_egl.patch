@@ -1,0 +1,264 @@
+diff --git a/MobileGlues-cpp/CMakeLists.txt b/MobileGlues-cpp/CMakeLists.txt
+index 328efb37946e97ca4fd6d25ad6291c69a4aaa73a..dab53ea4319e0522f2b545f4d28b97b17d0f15f6 100644
+--- a/MobileGlues-cpp/CMakeLists.txt
++++ b/MobileGlues-cpp/CMakeLists.txt
+@@ -97,6 +97,7 @@ set(MOBILEGLUES_CORE_SOURCES
+     gl/glsl/uniform_defaults.cpp
+     gl/glsl/cache.cpp
+     gl/FSR1/FSR1.cpp
++    gl/ohos_framegen.cpp
+     gl/vertexattrib.cpp
+     glx/lookup.cpp
+     egl/egl.cpp
+diff --git a/MobileGlues-cpp/egl/egl.cpp b/MobileGlues-cpp/egl/egl.cpp
+index 3b4de680618b22b9831de2d4a0dfd6db398ede2b..ab0d0402a987e9becb26502f9a4e5ba00cd94f22 100644
+--- a/MobileGlues-cpp/egl/egl.cpp
++++ b/MobileGlues-cpp/egl/egl.cpp
+@@ -9,6 +9,7 @@
+ #include "context.h"
+ #include "../config/settings.h"
+ #include "../gl/FSR1/FSR1.h"
++#include "../gl/ohos_framegen.h"
+ #include "../gl/log.h"
+ #include "../gl/mg.h"
+ #include "../gl/getter.h"
+@@ -29,6 +30,13 @@
+ #include <utility>
+ #include <vector>
+ 
++#ifndef GL_DRAW_FRAMEBUFFER_BINDING
++#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
++#endif
++#ifndef GL_DRAW_FRAMEBUFFER
++#define GL_DRAW_FRAMEBUFFER 0x8CA9
++#endif
++
+ #define DEBUG 0
+ 
+ namespace {
+@@ -745,6 +753,97 @@ namespace {
+         state.next_deadline = PresentPacingClock::now() + period;
+     }
+ 
++    // The OpenHarmony compositor blends the XComponent RGBA8888 swap-chain
++    // against the white main-window background. Minecraft's sky/fog/translucent
++    // passes can leave framebuffer alpha < 1.0, which manifests as a washed-out
++    // picture. Force only the window's default-framebuffer alpha to 1.0 while
++    // preserving RGB, then restore every GL state touched here.
++    void ensureOpaquePresentAlpha(EGLDisplay dpy, EGLSurface surface) {
++        if (dpy == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE) {
++            return;
++        }
++        LOAD_EGL(eglGetCurrentContext)
++        LOAD_EGL(eglGetCurrentSurface)
++        if (egl_eglGetCurrentContext == nullptr || egl_eglGetCurrentSurface == nullptr) {
++            return;
++        }
++        if (egl_eglGetCurrentContext() == EGL_NO_CONTEXT ||
++            egl_eglGetCurrentSurface(EGL_DRAW) != surface) {
++            return;
++        }
++        if (GLES.glBindFramebuffer == nullptr || GLES.glGetIntegerv == nullptr ||
++            GLES.glGetBooleanv == nullptr || GLES.glGetFloatv == nullptr ||
++            GLES.glColorMask == nullptr || GLES.glClearColor == nullptr ||
++            GLES.glClear == nullptr || GLES.glEnable == nullptr ||
++            GLES.glDisable == nullptr) {
++            return;
++        }
++
++        GLint previousDrawFramebuffer = 0;
++        GLES.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
++        GLboolean previousScissor = GL_FALSE;
++        if (GLES.glIsEnabled != nullptr) {
++            previousScissor = GLES.glIsEnabled(GL_SCISSOR_TEST);
++        } else {
++            GLES.glGetBooleanv(GL_SCISSOR_TEST, &previousScissor);
++        }
++        GLboolean previousColorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
++        GLES.glGetBooleanv(GL_COLOR_WRITEMASK, previousColorMask);
++        GLfloat previousClearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
++        GLES.glGetFloatv(GL_COLOR_CLEAR_VALUE, previousClearColor);
++
++        GLES.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++        GLES.glDisable(GL_SCISSOR_TEST);
++        GLES.glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
++        GLES.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
++        GLES.glClear(GL_COLOR_BUFFER_BIT);
++
++        GLES.glColorMask(previousColorMask[0], previousColorMask[1], previousColorMask[2],
++                         previousColorMask[3]);
++        GLES.glClearColor(previousClearColor[0], previousClearColor[1], previousClearColor[2],
++                         previousClearColor[3]);
++        GLES.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
++        if (previousScissor == GL_TRUE) {
++            GLES.glEnable(GL_SCISSOR_TEST);
++        } else {
++            GLES.glDisable(GL_SCISSOR_TEST);
++        }
++
++        static std::once_flag opaqueAlphaLogged;
++        std::call_once(opaqueAlphaLogged, [dpy, surface]() {
++            GLint fbo0Encoding = 0;
++            if (GLES.glGetFramebufferAttachmentParameteriv != nullptr) {
++                GLES.glGetFramebufferAttachmentParameteriv(
++                    GL_DRAW_FRAMEBUFFER, 0x0405 /* GL_BACK */,
++                    0x8210 /* GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING */, &fbo0Encoding);
++            }
++            EGLint eglCs = 0;
++            LOAD_EGL(eglQuerySurface)
++            if (egl_eglQuerySurface != nullptr) {
++                egl_eglQuerySurface(dpy, surface, 0x309D /* EGL_GL_COLORSPACE */, &eglCs);
++            }
++            LOG_I("[MG-PRESENT] Enforced opaque window alpha | fbo0_encoding=0x%x (SRGB=0x8c40 LINEAR=0x2601) egl_colorspace=0x%x",
++                  fbo0Encoding, eglCs)
++        });
++
++        static int sampleCounter = 0;
++        ++sampleCounter;
++        if (sampleCounter == 180 && GLES.glReadPixels != nullptr) {
++            GLint vp[4] = {0, 0, 0, 0};
++            GLES.glGetIntegerv(GL_VIEWPORT, vp);
++            const GLint sx = vp[2] > 2 ? vp[2] / 2 : 0;
++            const GLint sy = vp[3] > 2 ? vp[3] / 2 : 0;
++            unsigned char px[4] = {0, 0, 0, 0};
++            GLint prevReadFbo = 0;
++            GLES.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFbo);
++            GLES.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
++            GLES.glReadPixels(sx, sy, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
++            GLES.glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevReadFbo));
++            LOG_I("[MG-PRESENT] Frame180 center pixel (%d,%d): RGBA=(%u,%u,%u,%u)",
++                  sx, sy, px[0], px[1], px[2], px[3])
++        }
++    }
++
+     // ApplyFSR upscales into the surface, the swap presents it, the resolution
+     // check reacts to a surface that has changed size. The three belong together,
+     // and every path that presents a frame has to go through here.
+@@ -757,15 +856,18 @@ namespace {
+         mg_buffer_upload_present();
+ #endif
+         mg::frame_stats::presentBegin();
+-        if (global_settings.fsr1_setting == FSR1_Quality_Preset::Disabled) {
+-            const EGLBoolean result = egl_eglSwapBuffers(dpy, surface);
+-            finishFrameStats();
+-            paceAfterPresent(surface, result);
+-            return result;
++        if (global_settings.fsr1_setting != FSR1_Quality_Preset::Disabled) {
++            CheckResolutionChange(dpy, surface);
++            ApplyFSR();
++        }
++        ensureOpaquePresentAlpha(dpy, surface);
++        const bool frameGenActive = ohos_fg::isEnabled();
++        const EGLBoolean result = frameGenActive
++            ? ohos_fg::presentWithFrameGen(dpy, surface, egl_eglSwapBuffers, ensureOpaquePresentAlpha)
++            : egl_eglSwapBuffers(dpy, surface);
++        if (!frameGenActive && result == EGL_TRUE) {
++            ohos_fg::recordRealFrame(false);
+         }
+-        CheckResolutionChange(dpy, surface);
+-        ApplyFSR();
+-        const EGLBoolean result = egl_eglSwapBuffers(dpy, surface);
+         finishFrameStats();
+         paceAfterPresent(surface, result);
+         return result;
+@@ -781,12 +883,19 @@ namespace {
+     EGLBoolean presentSurfaceWithDamage(EGLDisplay dpy, EGLSurface surface, EGLint* rects, EGLint n_rects,
+                                         SwapWithDamageFn backend) {
+         const bool fsr_on = global_settings.fsr1_setting != FSR1_Quality_Preset::Disabled;
++        if (ohos_fg::isEnabled()) {
++            return presentSurface(dpy, surface);
++        }
+         if (backend != nullptr && !fsr_on) {
+ #if AMCL_MG_UPLOAD_SCHEDULER_LAB
+             mg_buffer_upload_present();
+ #endif
+             mg::frame_stats::presentBegin();
++            ensureOpaquePresentAlpha(dpy, surface);
+             const EGLBoolean result = backend(dpy, surface, rects, n_rects);
++            if (result == EGL_TRUE) {
++                ohos_fg::recordRealFrame(false);
++            }
+             finishFrameStats();
+             paceAfterPresent(surface, result);
+             return result;
+@@ -853,6 +962,35 @@ namespace {
+         return res.first->second->c_str();
+     }
+ 
++    constexpr EGLint kEglGlColorspaceAttr = 0x309D;
++    constexpr EGLint kEglGlColorspaceLinear = 0x308A;
++
++    template <typename AttrT>
++    std::vector<AttrT> buildLinearWindowSurfaceAttribs(const AttrT* attrib_list) {
++        std::vector<AttrT> out;
++        bool replaced = false;
++        if (attrib_list != nullptr) {
++            for (size_t i = 0; attrib_list[i] != static_cast<AttrT>(EGL_NONE); i += 2) {
++                const AttrT key = attrib_list[i];
++                const AttrT val = attrib_list[i + 1];
++                if (key == static_cast<AttrT>(kEglGlColorspaceAttr)) {
++                    out.push_back(key);
++                    out.push_back(static_cast<AttrT>(kEglGlColorspaceLinear));
++                    replaced = true;
++                } else {
++                    out.push_back(key);
++                    out.push_back(val);
++                }
++            }
++        }
++        if (!replaced) {
++            out.push_back(static_cast<AttrT>(kEglGlColorspaceAttr));
++            out.push_back(static_cast<AttrT>(kEglGlColorspaceLinear));
++        }
++        out.push_back(static_cast<AttrT>(EGL_NONE));
++        return out;
++    }
++
+ } // namespace
+ 
+ extern "C"
+@@ -976,6 +1114,18 @@ extern "C"
+                                               const EGLint* attrib_list) {
+         LOG_D("eglCreateWindowSurface, dpy: %p, config: %p, win: %p, attrib_list: %p", dpy, config, win, attrib_list);
+         LOAD_EGL(eglCreateWindowSurface)
++        LOAD_EGL(eglGetError)
++        // Maleoon 910 defaults window surfaces to EGL_GL_COLORSPACE_SRGB (0x3089) while
++        // lacking GL_EXT_sRGB_write_control, causing hardware double-gamma washout when
++        // Minecraft blits already-sRGB RGBA8_UNORM frames to FBO 0. Request LINEAR (0x308A).
++        std::vector<EGLint> linearAttribs = buildLinearWindowSurfaceAttribs(attrib_list);
++        EGLSurface surface = egl_eglCreateWindowSurface(dpy, config, win, linearAttribs.data());
++        if (surface != EGL_NO_SURFACE) {
++            LOG_I("[MG-EGL] eglCreateWindowSurface forced EGL_GL_COLORSPACE_LINEAR (0x308A)")
++            return surface;
++        }
++        LOG_W("[MG-EGL] EGL_GL_COLORSPACE_LINEAR rejected (err=0x%x), falling back to caller attribs",
++              egl_eglGetError ? egl_eglGetError() : EGL_SUCCESS)
+         return egl_eglCreateWindowSurface(dpy, config, win, attrib_list);
+     }
+ 
+@@ -1296,6 +1446,12 @@ extern "C"
+         LOG_D("eglCreatePlatformWindowSurface, dpy: %p, config: %p, native_window: %p, attrib_list: %p", dpy, config,
+               native_window, attrib_list);
+         LOAD_EGL_OR(eglCreatePlatformWindowSurface, setFrontendError(EGL_BAD_PARAMETER), EGL_NO_SURFACE)
++        std::vector<EGLAttrib> linearAttribs = buildLinearWindowSurfaceAttribs(attrib_list);
++        EGLSurface surface = egl_eglCreatePlatformWindowSurface(dpy, config, native_window, linearAttribs.data());
++        if (surface != EGL_NO_SURFACE) {
++            LOG_I("[MG-EGL] eglCreatePlatformWindowSurface forced EGL_GL_COLORSPACE_LINEAR (0x308A)")
++            return surface;
++        }
+         return egl_eglCreatePlatformWindowSurface(dpy, config, native_window, attrib_list);
+     }
+ 
+@@ -1319,6 +1475,12 @@ extern "C"
+         LOG_D("eglCreatePlatformWindowSurfaceEXT, dpy: %p, config: %p, native_window: %p, attrib_list: %p", dpy, config,
+               native_window, attrib_list);
+         LOAD_EGL_OR(eglCreatePlatformWindowSurfaceEXT, setFrontendError(EGL_BAD_PARAMETER), EGL_NO_SURFACE)
++        std::vector<EGLint> linearAttribs = buildLinearWindowSurfaceAttribs(attrib_list);
++        EGLSurface surface = egl_eglCreatePlatformWindowSurfaceEXT(dpy, config, native_window, linearAttribs.data());
++        if (surface != EGL_NO_SURFACE) {
++            LOG_I("[MG-EGL] eglCreatePlatformWindowSurfaceEXT forced EGL_GL_COLORSPACE_LINEAR (0x308A)")
++            return surface;
++        }
+         return egl_eglCreatePlatformWindowSurfaceEXT(dpy, config, native_window, attrib_list);
+     }
+ 

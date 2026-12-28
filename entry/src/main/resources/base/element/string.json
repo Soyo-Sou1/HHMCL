@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Hello!Harmony Minecraft Launcher Entry Module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Hello!Harmony Minecraft Launcher (HHMCL)"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "HHMCL"
+    }
+  ]
+}

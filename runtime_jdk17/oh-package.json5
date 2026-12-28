@@ -1,0 +1,9 @@
+{
+  "name": "runtime_jdk17",
+  "version": "1.0.0",
+  "description": "Signed OpenJDK 17 ARM64 native runtime HSP for HMCL-Harmony",
+  "main": "Index.ets",
+  "author": "HMCL-Harmony",
+  "license": "GPL-3.0",
+  "dependencies": {}
+}

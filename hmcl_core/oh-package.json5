@@ -1,0 +1,11 @@
+{
+  "name": "hmcl_core",
+  "version": "1.0.0",
+  "description": "Core Minecraft launcher domain library modeled after HMCLCore for HarmonyOS 7",
+  "main": "Index.ets",
+  "author": "HMCL-Harmony",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "native_runtime": "file:../native_runtime"
+  }
+}
